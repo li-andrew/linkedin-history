@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>LinkedIn Feed History</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <h1>Recently seen posts</h1>
+    <span id="count"></span>
+  </header>
+  <div class="toolbar">
+    <input id="search" type="search" placeholder="Search name or text…" autocomplete="off" autofocus>
+    <button id="clear" type="button" title="Forget all saved posts">Clear</button>
+  </div>
+  <ul id="list"></ul>
+  <p id="empty" hidden>No posts yet. Scroll your LinkedIn feed and they'll show up here.</p>
+  <script src="popup.js"></script>
+</body>
+</html>
