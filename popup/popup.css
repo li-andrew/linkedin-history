@@ -34,7 +34,14 @@ h1 { margin: 0; font-size: 15px; }
 #clear:hover { color: var(--fg); background: var(--hover); }
 #list { list-style: none; margin: 0; padding: 0; max-height: 480px; overflow-y: auto; }
 #list li { border-bottom: 1px solid var(--border); }
-.row { display: block; padding: 9px 14px; color: inherit; text-decoration: none; }
+.row { display: flex; gap: 10px; align-items: flex-start; padding: 9px 14px; color: inherit; text-decoration: none; }
+.text { flex: 1; min-width: 0; }
+.avatar { flex: none; width: 36px; height: 36px; border-radius: 50%; object-fit: cover; }
+.initials {
+  display: flex; align-items: center; justify-content: center;
+  font-size: 13px; font-weight: 600; color: var(--muted); background: var(--hover);
+  user-select: none;
+}
 a.row:hover, a.row:focus-visible { background: var(--hover); outline: none; }
 .top { display: flex; justify-content: space-between; gap: 8px; }
 .author { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

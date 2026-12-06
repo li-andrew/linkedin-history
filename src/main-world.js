@@ -13,12 +13,21 @@
   const AUTHOR_LABEL_PREFIXES = ['Open control menu for post by ', 'Hide post by '];
   const BODY_SELECTOR = '[data-testid="expandable-text-box"]';
   const PERMALINK_PREFIX = 'https://www.linkedin.com/feed/update/';
+  // Avatar <img> alts are "View <Name>’s profile" ("View <Name>’ profile" when
+  // the name ends in s, "…, open to work" with that frame) or "View company: <Name>".
+  // Post images use "View …" alts too, so the src must also be a profile photo / logo.
+  // Collaboration posts ("Posted with …") stack unlabelled avatars; they get none.
+  const avatarAlts = (name) => [
+    ...['’s', '’', "'s", "'"].map((suffix) => `View ${name}${suffix} profile`),
+    `View company: ${name}`,
+  ];
+  const AVATAR_URL_RE = /^https:\/\/media\.licdn\.com\/dms\/image\/.*\/(profile-displayphoto|profile-framedphoto|company-logo)/;
   // Only the feed, not single-post pages (/feed/update/...), which have no feed ID data.
   const isFeedPage = () => /^\/feed(\/|$)/.test(location.pathname) && !location.pathname.startsWith('/feed/update/');
   // ------------------------------------------------------------------------
 
   const URN_RE = /^urn:li:(share|ugcPost|activity):\d+$/;
-  const SNIPPET_LEN = 25;
+  const SNIPPET_LEN = 40;
   const VISIBLE_RATIO = 0.5;
 
   const getPath = (obj, path) => path.reduce((o, k) => (o == null ? undefined : o[k]), obj);
@@ -82,6 +91,61 @@
     } catch (_) { return null; }
   }
 
+  // The poster's avatar, not the smaller one of whoever liked/commented on it.
+  function avatarUrlOf(li, author) {
+    if (!author) return null;
+    try {
+      const alts = avatarAlts(author);
+      const isPosters = (alt) => alts.some((a) => alt === a || alt.startsWith(`${a},`));
+      for (const img of li.querySelectorAll('img[alt]')) {
+        const src = img.currentSrc || img.src;
+        if (isPosters(img.alt.trim()) && AVATAR_URL_RE.test(src)) return src;
+      }
+    } catch (_) { /* fall through */ }
+    return null;
+  }
+
+  // LinkedIn image URLs expire after a few weeks, so keep a small copy instead.
+  // The on-screen <img> taints a canvas, so fetch the file. Null on any failure.
+  const AVATAR_PX = 72;
+  const AVATAR_TIMEOUT_MS = 3000;
+  async function avatarDataUrl(url) {
+    if (!url) return null;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), AVATAR_TIMEOUT_MS);
+    try {
+      const res = await fetch(url, { credentials: 'omit', signal: ctrl.signal });
+      if (!res.ok) return null;
+      const blob = await res.blob();
+      if (!blob.type.startsWith('image/')) return null;
+      const bmp = await createImageBitmap(blob);
+      const side = Math.min(bmp.width, bmp.height);
+      const canvas = new OffscreenCanvas(AVATAR_PX, AVATAR_PX);
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#fff'; // JPEG has no alpha; transparent logos would go black
+      ctx.fillRect(0, 0, AVATAR_PX, AVATAR_PX);
+      ctx.drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, AVATAR_PX, AVATAR_PX);
+      bmp.close();
+      const small = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.85 });
+      return await new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+        reader.onerror = () => resolve(null);
+        reader.readAsDataURL(small);
+      });
+    } catch (_) {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  // The post is complete without its picture; a missing one never blocks saving.
+  async function send(post, avatarUrl) {
+    const avatar = await avatarDataUrl(avatarUrl);
+    window.postMessage({ source: 'li-history', post: { ...post, avatar } }, location.origin);
+  }
+
   const sentKeys = new Set();
 
   // Returns 'done' once the post is handled (sent or deliberately skipped),
@@ -96,20 +160,17 @@
     if (!urn && !author && !first25) return 'wait'; // nothing worth keeping (yet)
     const key = urn || `${author || ''}|${first25 || ''}`;
     if (sentKeys.has(key)) return 'done';
-    sentKeys.add(key);
+    sentKeys.add(key); // before the avatar fetch, so a re-intersection can't send it twice
     const context = contextOf(li);
-    window.postMessage({
-      source: 'li-history',
-      post: {
-        key,
-        urn,
-        url: urn ? `${PERMALINK_PREFIX}${urn}/` : null,
-        author,
-        first25,
-        context: context && context !== author ? context : null,
-        seenAt: Date.now(),
-      },
-    }, location.origin);
+    send({
+      key,
+      urn,
+      url: urn ? `${PERMALINK_PREFIX}${urn}/` : null,
+      author,
+      first25,
+      context: context && context !== author ? context : null,
+      seenAt: Date.now(),
+    }, avatarUrlOf(li, author));
     return 'done';
   }
 

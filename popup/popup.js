@@ -3,7 +3,10 @@ const emptyEl = document.getElementById('empty');
 const countEl = document.getElementById('count');
 const searchEl = document.getElementById('search');
 
+const AVATAR_PREFIX = 'avatar:';
+
 let posts = [];
+let avatars = {}; // post key -> data URL
 
 function timeAgo(ts) {
   const s = Math.max(0, Math.round((Date.now() - ts) / 1000));
@@ -22,6 +25,24 @@ function el(tag, className, text) {
   return node;
 }
 
+function initials(name) {
+  const words = (name || '').split(/\s+/).filter((w) => /^\p{L}/u.test(w));
+  if (!words.length) return '?';
+  const first = (w) => Array.from(w)[0].toUpperCase();
+  return words.length === 1 ? first(words[0]) : first(words[0]) + first(words[words.length - 1]);
+}
+
+function avatarEl(p) {
+  const fallback = () => el('span', 'avatar initials', initials(p.author));
+  const src = avatars[p.key];
+  if (!src) return fallback();
+  const img = el('img', 'avatar');
+  img.alt = '';
+  img.src = src;
+  img.addEventListener('error', () => img.replaceWith(fallback()), { once: true });
+  return img;
+}
+
 function renderRow(p) {
   const row = p.url ? el('a', 'row') : el('div', 'row nolink');
   if (p.url) {
@@ -29,12 +50,14 @@ function renderRow(p) {
     row.target = '_blank';
     row.rel = 'noopener noreferrer';
   }
+  const text = el('div', 'text');
   const top = el('div', 'top');
   top.append(el('span', 'author', p.author || 'Unknown poster'), el('span', 'time', timeAgo(p.seenAt)));
-  row.append(top);
-  if (p.first25) row.append(el('div', 'snippet', `${p.first25}…`));
-  if (p.context) row.append(el('div', 'context', p.context));
-  if (!p.url) row.append(el('div', 'note', 'link unavailable — search the feed for this poster'));
+  text.append(top);
+  if (p.first25) text.append(el('div', 'snippet', `${p.first25}…`));
+  if (p.context) text.append(el('div', 'context', p.context));
+  if (!p.url) text.append(el('div', 'note', 'link unavailable — search the feed for this poster'));
+  row.append(avatarEl(p), text);
   const li = el('li');
   li.append(row);
   return li;
@@ -54,7 +77,12 @@ function render() {
 }
 
 async function load() {
-  ({ posts = [] } = await chrome.storage.local.get('posts'));
+  const all = await chrome.storage.local.get(null);
+  posts = all.posts || [];
+  avatars = {};
+  for (const [k, v] of Object.entries(all)) {
+    if (k.startsWith(AVATAR_PREFIX)) avatars[k.slice(AVATAR_PREFIX.length)] = v;
+  }
   render();
 }
 
@@ -62,12 +90,24 @@ searchEl.addEventListener('input', render);
 document.getElementById('clear').addEventListener('click', async () => {
   if (!confirm('Forget all saved posts?')) return;
   await chrome.storage.local.set({ posts: [] });
+  const all = await chrome.storage.local.get(null);
+  await chrome.storage.local.remove(Object.keys(all).filter((k) => k.startsWith(AVATAR_PREFIX)));
 });
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && changes.posts) {
-    posts = changes.posts.newValue || [];
-    render();
+  if (area !== 'local') return;
+  let changed = false;
+  for (const [k, { newValue }] of Object.entries(changes)) {
+    if (k === 'posts') {
+      posts = newValue || [];
+      changed = true;
+    } else if (k.startsWith(AVATAR_PREFIX)) {
+      const key = k.slice(AVATAR_PREFIX.length);
+      if (newValue) avatars[key] = newValue;
+      else delete avatars[key];
+      changed = true;
+    }
   }
+  if (changed) render();
 });
 
 load();
